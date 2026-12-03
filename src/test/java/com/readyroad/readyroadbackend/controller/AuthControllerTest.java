@@ -3,12 +3,14 @@ package com.readyroad.readyroadbackend.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.readyroad.readyroadbackend.domain.repository.AuthIdentityRepository;
 import com.readyroad.readyroadbackend.domain.repository.UserRepository;
 import com.readyroad.readyroadbackend.dto.LoginRequest;
 import com.readyroad.readyroadbackend.dto.RegisterRequest;
+import com.readyroad.readyroadbackend.dto.ForgotPasswordRequest;
 import com.readyroad.readyroadbackend.dto.ResetPasswordRequest;
 import com.readyroad.readyroadbackend.service.AdminSystemSettingsService;
 import com.readyroad.readyroadbackend.service.AuthenticationTokenService;
@@ -135,5 +137,32 @@ class AuthControllerTest {
         assertThat(response.getBody()).isEqualTo(Map.of(
                 "error", "Reset token expired",
                 "message", "Reset token expired"));
+    }
+
+    @Test
+    void forgotPasswordPassesTheSiteLanguageToTheResetService() {
+        ForgotPasswordRequest request = new ForgotPasswordRequest();
+        request.setEmail("driver@example.com");
+        request.setLanguage("nl");
+        when(messages.get("auth.forgot_password.sent")).thenReturn("If that email is registered...");
+
+        ResponseEntity<Map<String, String>> response = authController.forgotPassword(request);
+
+        verify(passwordResetService).forgotPassword("driver@example.com", "nl");
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isEqualTo(Map.of("message", "If that email is registered..."));
+    }
+
+    @Test
+    void forgotPasswordRequestAcceptsAJsonBodyWithAndWithoutLanguage() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+
+        ForgotPasswordRequest withLanguage = mapper.readValue(
+                "{\"email\":\"driver@example.com\",\"language\":\"ar\"}", ForgotPasswordRequest.class);
+        ForgotPasswordRequest withoutLanguage = mapper.readValue(
+                "{\"email\":\"driver@example.com\"}", ForgotPasswordRequest.class);
+
+        assertThat(withLanguage.getLanguage()).isEqualTo("ar");
+        assertThat(withoutLanguage.getLanguage()).isNull();
     }
 }

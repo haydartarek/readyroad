@@ -189,7 +189,7 @@ public class AuthController {
     @PostMapping("/forgot-password")
     public ResponseEntity<Map<String, String>> forgotPassword(
             @Valid @RequestBody ForgotPasswordRequest request) {
-        passwordResetService.forgotPassword(request.getEmail());
+        passwordResetService.forgotPassword(request.getEmail(), request.getLanguage());
         return ResponseEntity.ok(Map.of(
                 "message", messages.get("auth.forgot_password.sent")));
     }

@@ -64,7 +64,10 @@ public class PaymentController {
                 ? entitlements.findById(user.getId()).map(UserEntitlement::getExpiresAt)
                         .map(value -> value.atZone(ZoneId.of("Europe/Brussels")).toOffsetDateTime()).orElse(null)
                 : null;
-        return new PurchaseResult(id, purchase.getStatus(), purchase.getPlan(), expiry);
+        var payment = purchase.getStatus() == PurchaseStatus.PAID ? checkout.confirmedPayment(purchase) : null;
+        return new PurchaseResult(id, purchase.getStatus(), purchase.getPlan(), expiry,
+                payment == null ? null : payment.amountMinor(),
+                payment == null ? null : payment.currency());
     }
 
     @GetMapping("/account/access")
@@ -111,7 +114,7 @@ public class PaymentController {
         return user.getId();
     }
     public record CheckoutRequest(@NotNull PaymentPlan plan, @NotBlank @Size(max = 64) String clientRequestId) {}
-    public record PurchaseResult(UUID purchaseId, PurchaseStatus status, PaymentPlan plan, OffsetDateTime expiresAt) {}
+    public record PurchaseResult(UUID purchaseId, PurchaseStatus status, PaymentPlan plan, OffsetDateTime expiresAt, Long paidAmountMinor, String paidCurrency) {}
     public record AccountAccessResult(boolean active, EntitlementStatus status, PaymentPlan plan,
             OffsetDateTime expiresAt, boolean unlimited) {}
 }

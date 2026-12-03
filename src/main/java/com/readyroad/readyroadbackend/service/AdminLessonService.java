@@ -507,8 +507,14 @@ public class AdminLessonService {
 
     private LessonSummary toSummary(Lesson lesson) {
 
-        LessonVersion latest =
-                requireLatestVersion(lesson.getId());
+        // A lesson without a CMS version must not break the whole list;
+        // it is reported as version 0 until a baseline version exists.
+        int latestVersionNumber =
+                versionRepository
+                        .findTopByLesson_IdOrderByVersionNumberDesc(
+                                lesson.getId())
+                        .map(LessonVersion::getVersionNumber)
+                        .orElse(0);
 
         LessonDraft draft =
                 draftRepository.findById(lesson.getId())
@@ -536,7 +542,7 @@ public class AdminLessonService {
                 lesson.getDisplayOrder(),
                 lesson.getEstimatedMinutes(),
                 lesson.getPages().size(),
-                latest.getVersionNumber(),
+                latestVersionNumber,
                 draft != null,
                 draft != null ? draft.getRevision() : null,
                 categoryCount,

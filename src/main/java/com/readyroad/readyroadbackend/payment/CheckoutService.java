@@ -112,5 +112,9 @@ public class CheckoutService {
         });
     }
 
+    public StripeCheckoutGateway.ConfirmedPayment confirmedPayment(Purchase purchase) {
+        return stripe.confirmedPayment(purchase);
+    }
+
     public record CheckoutResult(UUID purchaseId, String checkoutUrl) {}
 }

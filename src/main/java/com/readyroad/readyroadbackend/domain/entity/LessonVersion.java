@@ -102,6 +102,21 @@ public class LessonVersion {
                 publishedByUserId);
     }
 
+    public static LessonVersion baseline(
+            Lesson lesson,
+            int versionNumber,
+            JsonNode document,
+            String changeNote) {
+
+        return new LessonVersion(
+                lesson,
+                versionNumber,
+                document,
+                LessonVersionSource.BASELINE,
+                changeNote,
+                null);
+    }
+
     @PrePersist
     void onCreate() {
         if (publishedAt == null) {

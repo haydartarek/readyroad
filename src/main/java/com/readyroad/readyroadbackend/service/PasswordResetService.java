@@ -48,6 +48,15 @@ public class PasswordResetService {
      */
     @Transactional
     public void forgotPassword(String email) {
+        forgotPassword(email, null);
+    }
+
+    /**
+     * @param language site language the request came from (en, nl, fr, ar); when it is
+     *                 missing or unknown the account's preferred language is used
+     */
+    @Transactional
+    public void forgotPassword(String email, String language) {
         userRepository.findByEmail(email).ifPresent(user -> {
             // Delete any previous (unused / expired) tokens for this user
             tokenRepository.deleteAllByUserId(user.getId());
@@ -61,9 +70,16 @@ public class PasswordResetService {
             tokenRepository.save(prt);
 
             // Send email asynchronously
-            emailService.sendPasswordResetEmail(email, prt.getToken(), user.getFullName());
+            emailService.sendPasswordResetEmail(
+                    email, prt.getToken(), user.getFullName(), resolveLanguage(language, user.getPreferredLanguage()));
             log.info("Password reset token issued for userId={}", user.getId());
         });
+    }
+
+    private static String resolveLanguage(String requested, String preferred) {
+        return EmailService.isSupportedLanguage(requested)
+                ? EmailService.normalizeLanguage(requested)
+                : EmailService.normalizeLanguage(preferred);
     }
 
     /**

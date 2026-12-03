@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.readyroad.readyroadbackend.domain.entity.Lesson;
 import com.readyroad.readyroadbackend.domain.entity.LessonPage;
+import com.readyroad.readyroadbackend.domain.entity.LessonVersion;
 import com.readyroad.readyroadbackend.domain.repository.LessonRepository;
+import com.readyroad.readyroadbackend.domain.repository.LessonVersionRepository;
 import com.readyroad.readyroadbackend.dto.response.LessonImportResult;
 import com.readyroad.readyroadbackend.dto.response.LessonImportResult.LessonImportItem;
 import com.readyroad.readyroadbackend.util.DrivingTextSanitizer;
@@ -41,10 +43,15 @@ public class LessonImportService {
     private static final String CANONICAL_LESSONS_RESOURCE = "data/lessons_content.json";
 
     private final LessonRepository lessonRepository;
+    private final LessonVersionRepository versionRepository;
     private final ObjectMapper objectMapper;
 
-    public LessonImportService(LessonRepository lessonRepository, ObjectMapper objectMapper) {
+    public LessonImportService(
+            LessonRepository lessonRepository,
+            LessonVersionRepository versionRepository,
+            ObjectMapper objectMapper) {
         this.lessonRepository = lessonRepository;
+        this.versionRepository = versionRepository;
         this.objectMapper = objectMapper;
     }
 
@@ -138,6 +145,7 @@ public class LessonImportService {
                         skipped++;
                 } else {
                     ImportAction action = upsertLesson(node, lessonCode, i);
+                    ensureBaselineVersion(lessonCode);
                     items.add(new LessonImportItem(lessonCode, titleEn, action.name(), "OK"));
                     if (action == ImportAction.CREATED)
                         created++;
@@ -209,6 +217,35 @@ public class LessonImportService {
         }
 
         return isNew ? ImportAction.CREATED : ImportAction.UPDATED;
+    }
+
+    /**
+     * The admin lesson editor requires every lesson to have a CMS version.
+     * Lessons created by this importer have none, which makes the admin lesson
+     * list fail, so a baseline version 1 is stored when it is missing. Lessons
+     * that already have a version (for example CMS-edited ones) are never touched.
+     */
+    private void ensureBaselineVersion(String lessonCode) {
+        Optional<Lesson> saved = lessonRepository.findByLessonCode(lessonCode);
+
+        if (saved.isEmpty() || saved.get().getId() == null) {
+            return;
+        }
+
+        Lesson lesson = saved.get();
+
+        if (versionRepository.findTopByLesson_IdOrderByVersionNumberDesc(lesson.getId()).isPresent()) {
+            return;
+        }
+
+        versionRepository.saveAndFlush(
+                LessonVersion.baseline(
+                        lesson,
+                        1,
+                        LessonBaselineDocumentFactory.create(objectMapper, lesson),
+                        "Imported lesson baseline"));
+
+        log.info("Created baseline CMS version for imported lesson {}", lessonCode);
     }
 
     private Lesson buildCanonicalLesson(JsonNode node, String lessonCode, int index) {

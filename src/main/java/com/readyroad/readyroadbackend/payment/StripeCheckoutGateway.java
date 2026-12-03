@@ -121,6 +121,32 @@ public class StripeCheckoutGateway {
                                 .build());
     }
 
+    public record ConfirmedPayment(Long amountMinor, String currency) {}
+
+    public ConfirmedPayment confirmedPayment(Purchase purchase) {
+        if (purchase.getStatus() != PurchaseStatus.PAID || purchase.getCheckoutSessionId() == null) return null;
+        try {
+            Session session = client.v1().checkout().sessions().retrieve(
+                    purchase.getCheckoutSessionId(),
+                    RequestOptions.builder().setConnectTimeout(1500).setReadTimeout(2500).setMaxNetworkRetries(0).build());
+            var metadata = session.getMetadata();
+            if (!purchase.getCheckoutSessionId().equals(session.getId())
+                    || !"paid".equals(session.getPaymentStatus())
+                    || metadata == null
+                    || !purchase.getId().toString().equals(metadata.get("purchase_id"))
+                    || !purchase.getUserId().toString().equals(metadata.get("user_id"))
+                    || !purchase.getPlan().name().equals(metadata.get("plan"))) return null;
+            if (purchase.getPaymentIntentId() != null
+                    && !purchase.getPaymentIntentId().equals(session.getPaymentIntent())) return null;
+            Long amount = session.getAmountTotal();
+            String currency = session.getCurrency();
+            if (amount == null || amount < 0 || currency == null || currency.isBlank()) return null;
+            return new ConfirmedPayment(amount, currency.toUpperCase(java.util.Locale.ROOT));
+        } catch (StripeException | RuntimeException ex) {
+            return null;
+        }
+    }
+
     private static SessionCreateParams.Locale checkoutLocale(String locale) {
         return switch (locale) {
             case "nl" -> SessionCreateParams.Locale.NL;

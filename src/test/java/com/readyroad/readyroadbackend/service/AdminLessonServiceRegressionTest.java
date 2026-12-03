@@ -154,6 +154,36 @@ class AdminLessonServiceRegressionTest {
     }
 
     @Test
+    void listLessonsDoesNotFailWhenALessonHasNoCmsVersion() {
+
+        when(lessonRepository.findAll(any(org.springframework.data.domain.Sort.class)))
+                .thenReturn(List.of(lesson));
+        when(versionRepository.findTopByLesson_IdOrderByVersionNumberDesc(1L))
+                .thenReturn(Optional.empty());
+
+        var summaries = service.listLessons();
+
+        assertEquals(1, summaries.size());
+        assertEquals("TH01", summaries.get(0).lessonCode());
+        assertEquals(0, summaries.get(0).currentVersion());
+    }
+
+    @Test
+    void listLessonsReportsTheLatestVersionNumberWhenOneExists() {
+
+        LessonVersion version = mock(LessonVersion.class);
+        when(version.getVersionNumber()).thenReturn(5);
+        when(lessonRepository.findAll(any(org.springframework.data.domain.Sort.class)))
+                .thenReturn(List.of(lesson));
+        when(versionRepository.findTopByLesson_IdOrderByVersionNumberDesc(1L))
+                .thenReturn(Optional.of(version));
+
+        var summaries = service.listLessons();
+
+        assertEquals(5, summaries.get(0).currentVersion());
+    }
+
+    @Test
     void publishRejectsStaleDraftRevisionBeforeMutation() {
 
         assertThrows(
