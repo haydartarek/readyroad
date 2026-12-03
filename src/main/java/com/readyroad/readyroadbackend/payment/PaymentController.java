@@ -52,8 +52,10 @@ public class PaymentController {
     @PostMapping("/purchases/{id}/resume")
     public CheckoutService.CheckoutResult resumeCheckout(
             @AuthenticationPrincipal User user,
-            @PathVariable UUID id) {
-        return checkout.resumeCheckout(userId(user), id);
+            @PathVariable UUID id,
+            @RequestParam(name = "locale", required = false) String locale) {
+        return locale == null ? checkout.resumeCheckout(userId(user), id)
+                : checkout.resumeCheckout(userId(user), id, locale);
     }
 
     @GetMapping("/purchases/{id}/status")

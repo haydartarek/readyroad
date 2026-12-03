@@ -52,9 +52,27 @@ public class CheckoutService {
         });
         // The purchase is committed BEFORE contacting Stripe. A network failure cannot lose its
         // UUID, original locale or idempotency key. Retries serialize on this persisted row.
-        return transactions.execute(tx -> {
+        CheckoutResult result = transactions.execute(tx -> {
             Purchase purchase = purchases.lockById(id).orElseThrow();
             Instant now = clock.instant();
+            if (purchase.getPlan() != PaymentPlan.RIJVIA_3_DAYS && !locale.equals(purchase.getCheckoutLocale())) {
+                if (purchase.getStatus() == PurchaseStatus.PAID) {
+                    throw new ResponseStatusException(HttpStatus.LOCKED, "Checkout already paid");
+                }
+                if (purchase.getStatus() == PurchaseStatus.PENDING && purchase.getCheckoutSessionId() != null) {
+                    try {
+                        if (!stripe.expireForLocaleChange(purchase)) {
+                            throw new ResponseStatusException(HttpStatus.LOCKED, "Existing checkout cannot be replaced safely");
+                        }
+                    } catch (StripeException ex) {
+                        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Unable to verify previous checkout");
+                    }
+                    purchase.setStatus(PurchaseStatus.FAILED);
+                    purchase.setUpdatedAt(now);
+                    purchases.saveAndFlush(purchase);
+                    return null;
+                }
+            }
             if (purchase.getStatus() == PurchaseStatus.FAILED || purchase.getStatus() == PurchaseStatus.REFUNDED
                     || (purchase.getCheckoutExpiresAt() != null && !purchase.getCheckoutExpiresAt().isAfter(now))) {
                 throw new ResponseStatusException(HttpStatus.GONE, "Checkout link expired; start a new purchase");
@@ -84,32 +102,55 @@ public class CheckoutService {
             }
             return new CheckoutResult(id, purchase.getCheckoutUrl());
         });
+        if (result == null) {
+            throw new ResponseStatusException(HttpStatus.GONE, "Checkout language changed; start a new purchase");
+        }
+        return result;
     }
 
     public CheckoutResult resumeCheckout(Long userId, UUID purchaseId) {
-        return transactions.execute(tx -> {
+        return resumeCheckout(userId, purchaseId, null);
+    }
+
+    public CheckoutResult resumeCheckout(Long userId, UUID purchaseId, String locale) {
+        if (locale != null && !LOCALES.contains(locale)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported checkout locale");
+        }
+        CheckoutResult result = transactions.execute(tx -> {
             Purchase purchase = purchases.lockById(purchaseId).orElseThrow(() ->
                     new ResponseStatusException(HttpStatus.NOT_FOUND, "Purchase not found"));
-
             if (!purchase.getUserId().equals(userId)) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Purchase not found");
             }
-
             if (purchase.getStatus() != PurchaseStatus.PENDING) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Purchase is not pending");
             }
-
             Instant now = clock.instant();
-
             if (purchase.getCheckoutSessionId() == null
                     || purchase.getCheckoutUrl() == null
                     || purchase.getCheckoutExpiresAt() == null
                     || !purchase.getCheckoutExpiresAt().isAfter(now)) {
                 throw new ResponseStatusException(HttpStatus.GONE, "Checkout link expired; start a new purchase");
             }
-
+            if (locale != null && purchase.getPlan() != PaymentPlan.RIJVIA_3_DAYS && !locale.equals(purchase.getCheckoutLocale())) {
+                try {
+                    if (!stripe.expireForLocaleChange(purchase)) {
+                        throw new ResponseStatusException(HttpStatus.LOCKED, "Existing checkout cannot be replaced safely");
+                    }
+                } catch (StripeException ex) {
+                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Unable to verify previous checkout");
+                }
+                purchase.setStatus(PurchaseStatus.FAILED);
+                purchase.setUpdatedAt(now);
+                purchases.saveAndFlush(purchase);
+                return null;
+            }
             return new CheckoutResult(purchase.getId(), purchase.getCheckoutUrl());
         });
+        if (result == null) {
+            throw new ResponseStatusException(HttpStatus.GONE, "Checkout language changed; start a new purchase");
+        }
+        return result;
     }
 
     public StripeCheckoutGateway.ConfirmedPayment confirmedPayment(Purchase purchase) {

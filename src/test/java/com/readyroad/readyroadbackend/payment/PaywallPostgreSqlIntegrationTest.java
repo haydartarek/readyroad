@@ -242,12 +242,85 @@ class PaywallPostgreSqlIntegrationTest {
     @Test void enforcesOwnershipPlanAndRetrySessionReuse() throws Exception {
         String requestId = UUID.randomUUID().toString();
         var first = checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, requestId, "ar");
-        assertThat(checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, requestId, "fr")).isEqualTo(first);
+        assertThat(checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, requestId, "ar")).isEqualTo(first);
         assertThatThrownBy(() -> checkout.checkout(newUser().getId(), PaymentPlan.RIJVIA_2_WEEKS, requestId, "ar"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(404));
         assertThatThrownBy(() -> checkout.checkout(user.getId(), PaymentPlan.RIJVIA_1_WEEK, requestId, "ar"))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(409));
         verify(stripe, times(1)).create(any());
+    }
+
+    @Test void localeChangeExpiresOldSessionBeforeNewCheckout() throws Exception {
+        String requestId = UUID.randomUUID().toString();
+        var first = checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, requestId, "ar");
+        when(stripe.expireForLocaleChange(any())).thenReturn(true);
+        assertThatThrownBy(() -> checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, requestId, "nl"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(410));
+        assertThat(purchases.findById(first.purchaseId()).orElseThrow().getStatus()).isEqualTo(PurchaseStatus.FAILED);
+        verify(stripe, times(1)).create(any());
+        var replacement = checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, UUID.randomUUID().toString(), "nl");
+        assertThat(replacement.purchaseId()).isNotEqualTo(first.purchaseId());
+        assertThat(purchases.findById(replacement.purchaseId()).orElseThrow().getCheckoutLocale()).isEqualTo("nl");
+        verify(stripe, times(2)).create(any());
+    }
+
+    @Test void localeChangeCannotReplaceUnsafeSession() throws Exception {
+        String requestId = UUID.randomUUID().toString();
+        var first = checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, requestId, "ar");
+        when(stripe.expireForLocaleChange(any())).thenReturn(false);
+        assertThatThrownBy(() -> checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, requestId, "nl"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(423));
+        assertThat(purchases.findById(first.purchaseId()).orElseThrow().getStatus()).isEqualTo(PurchaseStatus.PENDING);
+        verify(stripe, times(1)).create(any());
+    }
+
+    @Test void localeChangePreservesSessionOnStripeNetworkFailure() throws Exception {
+        String requestId = UUID.randomUUID().toString();
+        var first = checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, requestId, "ar");
+        when(stripe.expireForLocaleChange(any())).thenThrow(new ApiConnectionException("Offline fixture"));
+        assertThatThrownBy(() -> checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, requestId, "nl"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(502));
+        assertThat(purchases.findById(first.purchaseId()).orElseThrow().getStatus()).isEqualTo(PurchaseStatus.PENDING);
+        verify(stripe, times(1)).create(any());
+    }
+
+    @Test void resumeSameLocaleReusesSession() throws Exception {
+        var first = checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, UUID.randomUUID().toString(), "nl");
+        assertThat(checkout.resumeCheckout(user.getId(), first.purchaseId(), "nl")).isEqualTo(first);
+        assertThat(checkout.resumeCheckout(user.getId(), first.purchaseId())).isEqualTo(first);
+        verify(stripe, never()).expireForLocaleChange(any());
+        verify(stripe, times(1)).create(any());
+    }
+
+    @Test void resumeDifferentLocaleExpiresPreviousSession() throws Exception {
+        var first = checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, UUID.randomUUID().toString(), "ar");
+        when(stripe.expireForLocaleChange(any())).thenReturn(true);
+        assertThatThrownBy(() -> checkout.resumeCheckout(user.getId(), first.purchaseId(), "nl")).isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(410));
+        assertThat(purchases.findById(first.purchaseId()).orElseThrow().getStatus()).isEqualTo(PurchaseStatus.FAILED);
+        verify(stripe, times(1)).create(any());
+    }
+
+    @Test void resumeCannotReplaceUnsafeSession() throws Exception {
+        var first = checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, UUID.randomUUID().toString(), "ar");
+        when(stripe.expireForLocaleChange(any())).thenReturn(false);
+        assertThatThrownBy(() -> checkout.resumeCheckout(user.getId(), first.purchaseId(), "fr")).isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(423));
+        assertThat(purchases.findById(first.purchaseId()).orElseThrow().getStatus()).isEqualTo(PurchaseStatus.PENDING);
+        verify(stripe, times(1)).create(any());
+    }
+
+    @Test void resumeLocaleChangePreservesSessionOnNetworkFailure() throws Exception {
+        var first = checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, UUID.randomUUID().toString(), "ar");
+        when(stripe.expireForLocaleChange(any())).thenThrow(new ApiConnectionException("Offline fixture"));
+        assertThatThrownBy(() -> checkout.resumeCheckout(user.getId(), first.purchaseId(), "en")).isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(502));
+        assertThat(purchases.findById(first.purchaseId()).orElseThrow().getStatus()).isEqualTo(PurchaseStatus.PENDING);
+        verify(stripe, times(1)).create(any());
+    }
+
+    @Test void resumeRejectsInvalidLocaleAndWrongOwner() throws Exception {
+        var first = checkout.checkout(user.getId(), PaymentPlan.RIJVIA_2_WEEKS, UUID.randomUUID().toString(), "nl");
+        assertThatThrownBy(() -> checkout.resumeCheckout(user.getId(), first.purchaseId(), "invalid")).isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(400));
+        assertThatThrownBy(() -> checkout.resumeCheckout(newUser().getId(), first.purchaseId(), "fr")).isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(404));
+        verify(stripe, never()).expireForLocaleChange(any());
     }
 
     @Test void networkFailureRetainsPurchaseAndOriginalLocaleForRetry() throws Exception {
@@ -266,7 +339,7 @@ class PaywallPostgreSqlIntegrationTest {
     @Test void expiredLinkRequiresNewRequestWithoutAnotherStripeSession() throws Exception {
         Purchase purchase = purchase(PaymentPlan.RIJVIA_2_WEEKS);
         when(clock.instant()).thenReturn(NOW.plus(2, ChronoUnit.DAYS));
-        assertThatThrownBy(() -> checkout.checkout(user.getId(), purchase.getPlan(), purchase.getClientRequestId(), "ar"))
+        assertThatThrownBy(() -> checkout.checkout(user.getId(), purchase.getPlan(), purchase.getClientRequestId(), purchase.getCheckoutLocale()))
                 .isInstanceOfSatisfying(ResponseStatusException.class, ex -> assertThat(ex.getStatusCode().value()).isEqualTo(410));
         verify(stripe, times(1)).create(any());
     }

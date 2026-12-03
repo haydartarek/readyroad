@@ -60,7 +60,7 @@ public class StripeCheckoutGateway {
                                         SessionCreateParams.BrandingSettings.FontFamily.DEFAULT)
                                 .build())
 
-                .setLocale(checkoutLocale(purchase.getCheckoutLocale()))
+                .setLocale(checkoutLocale(purchase.getCheckoutLocale(), settings.usesLocalizedPrices(purchase.getPlan(), purchase.getCreatedAt())))
 
                 .setCustomText(
                         SessionCreateParams.CustomText.builder()
@@ -74,7 +74,7 @@ public class StripeCheckoutGateway {
 
                 .addLineItem(
                         SessionCreateParams.LineItem.builder()
-                                .setPrice(settings.priceId(purchase.getPlan()))
+                                .setPrice(settings.priceId(purchase.getPlan(), purchase.getCheckoutLocale(), purchase.getCreatedAt()))
                                 .setQuantity(1L)
                                 .build())
 
@@ -121,6 +121,28 @@ public class StripeCheckoutGateway {
                                 .build());
     }
 
+    public boolean expireForLocaleChange(Purchase purchase) throws StripeException {
+        if (purchase.getStatus() != PurchaseStatus.PENDING || purchase.getCheckoutSessionId() == null) return false;
+        var sessions = client.v1().checkout().sessions();
+        var options = RequestOptions.builder().setConnectTimeout(5000).setReadTimeout(15000).setMaxNetworkRetries(0).build();
+        Session session = sessions.retrieve(purchase.getCheckoutSessionId(), options);
+        if (!matchesPurchase(session, purchase) || !"unpaid".equals(session.getPaymentStatus())) return false;
+        if ("open".equals(session.getStatus())) {
+            session = sessions.expire(session.getId(), options);
+        }
+        return matchesPurchase(session, purchase) && "expired".equals(session.getStatus())
+                && "unpaid".equals(session.getPaymentStatus());
+    }
+
+    private static boolean matchesPurchase(Session session, Purchase purchase) {
+        if (session == null || !purchase.getCheckoutSessionId().equals(session.getId())) return false;
+        var metadata = session.getMetadata();
+        return metadata != null
+                && purchase.getId().toString().equals(metadata.get("purchase_id"))
+                && purchase.getUserId().toString().equals(metadata.get("user_id"))
+                && purchase.getPlan().name().equals(metadata.get("plan"));
+    }
+
     public record ConfirmedPayment(Long amountMinor, String currency) {}
 
     public ConfirmedPayment confirmedPayment(Purchase purchase) {
@@ -147,11 +169,12 @@ public class StripeCheckoutGateway {
         }
     }
 
-    private static SessionCreateParams.Locale checkoutLocale(String locale) {
+    private static SessionCreateParams.Locale checkoutLocale(String locale, boolean localized) {
         return switch (locale) {
             case "nl" -> SessionCreateParams.Locale.NL;
             case "fr" -> SessionCreateParams.Locale.FR;
             case "en" -> SessionCreateParams.Locale.EN;
+            case "ar" -> localized ? SessionCreateParams.Locale.EN : SessionCreateParams.Locale.AUTO;
             default -> SessionCreateParams.Locale.AUTO;
         };
     }

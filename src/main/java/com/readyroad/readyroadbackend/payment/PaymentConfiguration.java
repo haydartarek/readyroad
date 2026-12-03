@@ -32,7 +32,18 @@ public class PaymentConfiguration {
                 || uri.getFragment() != null || (uri.getPath() != null && !uri.getPath().isEmpty())) {
             throw new IllegalStateException("APP_BASE_URL must be an absolute http(s) origin");
         }
-        return new PaymentSettings(key, webhook, Map.copyOf(prices), baseUrl);
+        Map<String, String> localizedPrices = new java.util.HashMap<>();
+        java.time.Instant localizedPricesFrom = null;
+        if (env.getProperty("RIJVIA_CHECKOUT_LOCALIZED_PRICES_ENABLED", Boolean.class, false)) {
+            localizedPricesFrom = java.time.Instant.parse(required(env, "RIJVIA_CHECKOUT_LOCALIZED_PRICES_FROM"));
+            for (PaymentPlan plan : java.util.List.of(PaymentPlan.RIJVIA_1_WEEK, PaymentPlan.RIJVIA_2_WEEKS, PaymentPlan.RIJVIA_4_WEEKS)) {
+                for (String locale : java.util.List.of("ar", "nl", "fr", "en")) {
+                    String variable = plan.name().replace("RIJVIA_", "STRIPE_PRICE_ID_") + "_" + locale.toUpperCase(java.util.Locale.ROOT);
+                    localizedPrices.put(plan.name() + "." + locale, required(env, variable));
+                }
+            }
+        }
+        return new PaymentSettings(key, webhook, Map.copyOf(prices), baseUrl, Map.copyOf(localizedPrices), localizedPricesFrom);
     }
 
     private static String required(Environment env, String name) {
@@ -56,12 +67,30 @@ public class PaymentConfiguration {
         private final String webhookSecret;
         private final Map<PaymentPlan, String> prices;
         private final String baseUrl;
+        private final Map<String, String> localizedPrices;
+        private final java.time.Instant localizedPricesFrom;
         PaymentSettings(String secretKey, String webhookSecret, Map<PaymentPlan, String> prices, String baseUrl) {
+            this(secretKey, webhookSecret, prices, baseUrl, Map.of(), null);
+        }
+        PaymentSettings(String secretKey, String webhookSecret, Map<PaymentPlan, String> prices, String baseUrl, Map<String, String> localizedPrices, java.time.Instant localizedPricesFrom) {
             this.secretKey = secretKey; this.webhookSecret = webhookSecret; this.prices = prices; this.baseUrl = baseUrl;
+            this.localizedPrices = Map.copyOf(localizedPrices);
+            this.localizedPricesFrom = localizedPricesFrom;
         }
         public String secretKey() { return secretKey; }
         public String webhookSecret() { return webhookSecret; }
         public String priceId(PaymentPlan plan) { return prices.get(plan); }
+        public boolean usesLocalizedPrices(PaymentPlan plan, java.time.Instant createdAt) {
+            return plan != PaymentPlan.RIJVIA_3_DAYS && localizedPricesFrom != null
+                    && !localizedPrices.isEmpty() && createdAt != null
+                    && !createdAt.isBefore(localizedPricesFrom);
+        }
+        public String priceId(PaymentPlan plan, String locale, java.time.Instant createdAt) {
+            if (!usesLocalizedPrices(plan, createdAt)) return priceId(plan);
+            String price = localizedPrices.get(plan.name() + "." + locale);
+            if (price == null) throw new IllegalArgumentException("Unsupported localized price");
+            return price;
+        }
         public String baseUrl() { return baseUrl; }
     }
 }
