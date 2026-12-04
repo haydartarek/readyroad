@@ -581,6 +581,17 @@ class SignQuizServiceIntegrationTest {
                                 .satisfies(this::assertReferencedSignNamesAreResolved);
         }
 
+        @Test
+        @DisplayName("Repeated practice starts reuse one active session")
+        void repeatedPracticeStartsReuseOneSession() {
+                User user = createUser();
+                RoadSign sign = createSignWithSingleQuestionExam();
+                SignPracticeSessionDto first = signQuizService.startPracticeSession(user.getId(), sign.getSignCode());
+                SignPracticeSessionDto second = signQuizService.startPracticeSession(user.getId(), sign.getSignCode());
+                assertThat(second.sessionId()).isEqualTo(first.sessionId());
+                assertThat(signPracticeSessionRepository.findAllByUserIdAndStatus(user.getId(), SignPracticeSession.SessionStatus.IN_PROGRESS)).hasSize(1);
+        }
+
         private User createUser() {
                 return createUser("sign-quiz-empty-user");
         }

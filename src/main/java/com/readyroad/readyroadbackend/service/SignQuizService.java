@@ -132,6 +132,11 @@ public class SignQuizService {
 
                 RoadSign sign = findActiveSignOrThrow(signCode);
 
+                User user = userRepo.findByIdForUpdate(userId)
+                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                                                "User not found"));
+
+
                 // Idempotent: return existing IN_PROGRESS session if present
                 Optional<SignPracticeSession> existing = sessionRepo.findByUserIdAndSignIdAndStatus(userId,
                                 sign.getId(), SessionStatus.IN_PROGRESS);
@@ -157,10 +162,6 @@ public class SignQuizService {
                 List<SignQuestion> shuffled = new ArrayList<>(allQuestions);
                 Collections.shuffle(shuffled);
 
-                // Build user reference (lazy — just need the id)
-                User user = userRepo.findById(userId)
-                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
-                                                "User not found"));
 
                 // Create and persist session
                 SignPracticeSession session = new SignPracticeSession();
